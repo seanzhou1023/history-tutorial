@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>World History Basics</title>
+  <meta name="description" content="An interactive, bilingual world history tutorial for absolute beginners. Explore ancient civilizations with animated maps, interactive monuments, timelines and quizzes.">
+  <meta name="theme-color" content="#d9532f">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23d9532f'/%3E%3Cpath d='M14 48h36v-6H14zm4-8h28v-6H18zm5-8h18v-6H23zm5-8h8v-7h-8z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="ui.skip">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <span class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <rect x="4" y="22" width="24" height="4" rx="1"/>
+          <rect x="7" y="16" width="18" height="4.5" rx="1"/>
+          <rect x="10.5" y="10.5" width="11" height="4" rx="1"/>
+          <rect x="13.5" y="5" width="5" height="4" rx="1"/>
+        </svg>
+      </span>
+      <span class="brand-name" data-i18n="ui.appName">World History Basics</span>
+    </a>
+    <nav class="crumbs" id="crumbs" aria-label="breadcrumb"></nav>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="muteBtn" type="button" aria-pressed="false" data-i18n-attr="title:ui.sound,aria-label:ui.sound">
+        <span class="when-on" aria-hidden="true">🔊</span><span class="when-off" aria-hidden="true">🔇</span>
+      </button>
+      <div class="lang-switch" id="langSwitch" role="group" data-i18n-attr="aria-label:ui.language"></div>
+    </div>
+  </header>
+
+  <main id="main" class="app" tabindex="-1">
+    <div class="boot-msg">Loading…</div>
+  </main>
+
+  <noscript>
+    <p style="padding:2rem;text-align:center">This tutorial needs JavaScript. 本教程需要启用 JavaScript。</p>
+  </noscript>
+
+  <!--
+    Plain <script> tags (no ES modules, no build step) so the site works both on
+    GitHub Pages and when index.html is opened straight from disk (file://).
+    Lessons are lazy-loaded by js/app.js using the paths in lessons/catalog.js.
+  -->
+  <script src="js/core/util.js"></script>
+  <script src="js/core/i18n.js"></script>
+  <script src="js/i18n/ui.en.js"></script>
+  <script src="js/i18n/ui.zh.js"></script>
+  <script src="js/core/audio.js"></script>
+  <script src="js/core/histviz.js"></script>
+  <script src="js/ui/widgets.js"></script>
+  <script src="js/ui/lesson-view.js"></script>
+  <script src="js/ui/quiz.js"></script>
+  <script src="js/ui/home.js"></script>
+  <script src="lessons/catalog.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
