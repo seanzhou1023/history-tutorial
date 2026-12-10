@@ -27,7 +27,15 @@ Opening `index.html` directly (`file://`) also works because scripts use classic
 
 1. Push this repository to GitHub (includes `.nojekyll` and relative asset paths only).
 2. Open **Settings → Pages → Deploy from a branch → `main` / `/ (root)`**.
-3. Hash routing (`#/lesson/1-3/1`, `#/lesson/1-3/quiz`, `#/lesson/1-3/practice`) works cleanly under project subpaths.
+3. Hash routing (`#/lesson/1-3/1`, `#/lesson/1-3/quiz`, `#/lesson/1-3/practice`, `#/lesson/1-3/notes`) works cleanly under project subpaths.
+
+## Class-notes quiz
+
+`#/lesson/1-3/notes` reproduces the 6-page class worksheet **word for word** (159 blanks). Every blank becomes a
+multiple-choice pick; blanks printed as several short lines keep one line per word, and answers that the notes
+list in no particular order (e.g. “thick and tall”) are accepted in any order. Learners can check answers after
+each page or right away (first try counts), redo only their mistakes, and continue later (saved in the browser).
+The worksheet text lives in `lessons/ch01-mesopotamia/03-babylon/notes.js`.
 
 ## Project Structure
 
@@ -42,10 +50,11 @@ js/i18n/ui.{en,zh}.js                       shared interface strings & curriculu
 js/ui/widgets.js                            reusable controls (guided tour, flip cards, segmented, mini-choice, tooltips, pins, reset modals)
 js/ui/lesson-view.js                        slide player, keyboard nav, progress persistence, term <-> diagram sync
 js/ui/quiz.js                               multi-format quiz engine (6 question types) + Extra Practice generator runner
+js/ui/notes-quiz.js                         class-notes worksheet quiz (word-for-word fill in the blanks)
 js/ui/home.js                               multi-chapter landing page
 js/app.js                                   hash router & lazy lesson loader
 lessons/catalog.js                          chapters -> lessons curriculum registry
-lessons/ch01-mesopotamia/03-babylon/        Lesson 1.3 prototype (lesson.js + i18n.{en,zh}.js)
+lessons/ch01-mesopotamia/03-babylon/        Lesson 1.3 prototype (lesson.js + i18n.{en,zh}.js + notes.js worksheet)
 tests/                                      zero-dependency headless Chrome QA scripts (never loaded by site)
 ```
 
@@ -59,5 +68,6 @@ python3 -m http.server 8799 --bind 127.0.0.1
 node tests/lesson-test.mjs 1-3 en,zh      # Desktop EN + ZH: all 13 slides, interactions, mid-quiz language switch & 12-question quiz
 node tests/lesson-test.mjs 1-3 zh 1       # Mobile (390x844) full pass
 node tests/practice-test.mjs              # Audits 2,000 generated questions across EN & ZH + plays full sets through UI
+node tests/notes-test.mjs                 # Class-notes worksheet: 159-blank audit, grading, redo, instant mode, mobile
 node tests/reset-test.mjs                 # Verifies lesson, quiz, chapter, and course progress resets
 ```

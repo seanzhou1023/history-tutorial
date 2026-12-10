@@ -310,9 +310,10 @@
     return t('catalog.' + entry.key + '.title');
   }
 
+  /** Does the lesson have more than one kind of score (Extra practice or a class-notes quiz)? */
   function hasPractice(l) {
     var entry = HT.findLesson && HT.findLesson(l.id);
-    return !!((entry && entry.practice) || (l.practice && l.practice.length));
+    return !!((entry && (entry.practice || entry.notes)) || (l.practice && l.practice.length));
   }
 
   function askReset(title, message, doClear, onDone) {

@@ -7,6 +7,7 @@
  *          #/lesson/1-3/4           chapter 1, lesson 3, page 4
  *          #/lesson/1-3/quiz        chapter 1, lesson 3 quiz
  *          #/lesson/1-3/practice    extra practice (generated questions)
+ *          #/lesson/1-3/notes       class-notes worksheet quiz (fill in the blanks)
  */
 (function () {
   'use strict';
@@ -31,6 +32,7 @@
       var id = HT.normalizeLessonId(parts[1]);
       if (parts[2] === 'quiz') return { name: 'quiz', id: id };
       if (parts[2] === 'practice') return { name: 'practice', id: id };
+      if (parts[2] === 'notes') return { name: 'notes', id: id };
       return { name: 'lesson', id: id, slide: parts[2] ? Math.max(0, parseInt(parts[2], 10) - 1 || 0) : null };
     }
     return { name: 'notfound' };
@@ -50,6 +52,9 @@
       return util.loadScripts([f]).catch(function (e) { console.warn(e.message); });
     })).then(function () {
       return util.loadScripts([entry.dir + 'lesson.js']);
+    }).then(function () {
+      // The class-notes worksheet (optional) is loaded with the lesson.
+      return entry.notes ? util.loadScripts([entry.dir + 'notes.js']) : null;
     }).then(function () {
       if (!HT.lessons[id]) throw new Error('Lesson ' + id + ' did not register');
       return HT.lessons[id];
@@ -86,7 +91,7 @@
       current = { type: 'home', view: HT.HomeView.mount(main) };
       return;
     }
-    if (r.name === 'lesson' || r.name === 'quiz' || r.name === 'practice') {
+    if (r.name === 'lesson' || r.name === 'quiz' || r.name === 'practice' || r.name === 'notes') {
       main.appendChild(h('div', { class: 'boot-msg' }, t('ui.loading')));
       loadLesson(r.id).then(function (lesson) {
         if (my !== token) return;
@@ -95,6 +100,8 @@
           var start = r.slide;
           if (start === null) start = HT.progress.get(r.id).slide || 0;
           current = { type: 'lesson', id: r.id, view: HT.LessonView.mount(main, lesson, start) };
+        } else if (r.name === 'notes') {
+          current = { type: 'notes', id: r.id, view: HT.NotesView.mount(main, lesson) };
         } else {
           current = { type: r.name, id: r.id, view: HT.QuizView.mount(main, lesson, { mode: r.name }) };
         }
@@ -126,9 +133,10 @@
       crumbs.appendChild(h('a', { href: '#/lesson/' + r.id + '/1' },
         entry.code + ' ' + t('catalog.' + entry.key + '.title')));
     }
-    if (r.name === 'quiz' || r.name === 'practice') {
+    if (r.name === 'quiz' || r.name === 'practice' || r.name === 'notes') {
       crumbs.appendChild(h('span', { class: 'sep', 'aria-hidden': 'true' }, '›'));
-      crumbs.appendChild(h('span', null, r.name === 'practice' ? t('quiz.practiceLink') : t('ui.quiz')));
+      crumbs.appendChild(h('span', null,
+        r.name === 'practice' ? t('quiz.practiceLink') : r.name === 'notes' ? t('notes.link') : t('ui.quiz')));
     }
   }
 

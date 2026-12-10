@@ -306,7 +306,7 @@ HT.i18n.add('en', {
       summary: {
         kicker: 'Lesson Summary',
         title: 'Babylon at a Glance',
-        body: 'You’ve traveled across **1,600 years** of Mesopotamian history — from a small Euphrates port to one of the ancient world’s greatest capitals.\n\nReview the color-coded highlights on the right, then take the **12-question quiz** to test what you’ve mastered (or try **Extra practice** for endless generated questions)!',
+        body: 'You’ve traveled across **1,600 years** of Mesopotamian history — from a small Euphrates port to one of the ancient world’s greatest capitals.\n\nReview the color-coded highlights on the right, then take the **12-question quiz** to test what you’ve mastered. Want more? Try the **class-notes quiz** (your worksheet word for word, with every blank to fill) or **Extra practice** for endless generated questions!',
         try: 'Ready? Take the end-of-lesson quiz!',
         heads: [
           'Act I · Old Babylonian Empire (1894–1595 BCE)',

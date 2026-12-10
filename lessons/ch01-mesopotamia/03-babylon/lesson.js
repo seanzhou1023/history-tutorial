@@ -1016,6 +1016,7 @@
       p2.appendChild(ul);
       p2.appendChild(h('div', { class: 'row center', style: { marginTop: '18px' } },
         h('a', { class: 'btn btn-primary btn-lg', href: '#/lesson/1-3/quiz' }, t('ui.startQuiz') + ' ✎'),
+        h('a', { class: 'btn btn-lg', href: '#/lesson/1-3/notes' }, '📝 ' + t('notes.link')),
         h('a', { class: 'btn btn-lg', href: '#/lesson/1-3/practice' }, '🎯 ' + t('quiz.practiceLink'))));
       stage.appendChild(p2);
       return { onTerm: termFocus(sp.view) };

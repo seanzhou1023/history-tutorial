@@ -21,13 +21,17 @@
       var href = '#/lesson/' + first.id + '/' + (resume ? prog.slide + 1 : 1);
 
       var art = h('div', { class: 'hero-art', 'aria-hidden': 'true' });
+      var notesLesson = HT.catalog.filter(function (l) { return !l.soon && l.notes; })[0];
       root.appendChild(h('section', { class: 'hero' },
         h('div', null,
           h('h1', { html: util.richInline(t('home.title')) }),
           h('p', { class: 'lead' }, t('home.lead')),
-          h('a', { class: 'btn btn-primary btn-lg', href: href },
-            resume ? t('home.resume', { code: first.code, n: prog.slide + 1 }) : t('home.start', { code: first.code }),
-            h('span', { class: 'ico', 'aria-hidden': 'true' }, '→')),
+          h('div', { class: 'hero-ctas' },
+            h('a', { class: 'btn btn-primary btn-lg', href: href },
+              resume ? t('home.resume', { code: first.code, n: prog.slide + 1 }) : t('home.start', { code: first.code }),
+              h('span', { class: 'ico', 'aria-hidden': 'true' }, '→')),
+            notesLesson ? h('a', { class: 'btn btn-lg hero-notes', href: '#/lesson/' + notesLesson.id + '/notes' },
+              h('span', { class: 'ico', 'aria-hidden': 'true' }, '📝'), t('notes.heroBtn', { code: notesLesson.code })) : null),
           h('ul', { class: 'hero-badges' }, t('home.badges').map(function (b) { return h('li', null, b); }))),
         art));
 
@@ -138,7 +142,8 @@
         h('div', { class: 'meta' },
           h('span', null, t('home.pages', { n: c.pages })),
           p.quizBest !== undefined ? h('span', null, '· ⭐ ' + t('home.best', { n: p.quizBest })) : null,
-          p.practiceBest !== undefined ? h('span', null, '· 🎯 ' + t('home.practiceBest', { n: p.practiceBest })) : null),
+          p.practiceBest !== undefined ? h('span', null, '· 🎯 ' + t('home.practiceBest', { n: p.practiceBest })) : null,
+          p.notesBest !== undefined ? h('span', null, '· 📝 ' + t('notes.homeBest', { n: p.notesBest })) : null),
         h('div', { class: 'progress' }, h('i', { style: { width: pct + '%' } })));
       var menu = HT.W.Reset.menu(c, { onLesson: render, onQuiz: render });
       if (!menu) return card;

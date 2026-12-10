@@ -395,6 +395,9 @@
       if (!practice && lesson.practice && lesson.practice.length) {
         row.appendChild(h('a', { class: 'btn btn-sm practice-link', href: '#/lesson/' + lesson.id + '/practice' }, '🎯 ' + t('quiz.practiceLink')));
       }
+      if (HT.notes && HT.notes[lesson.id]) {
+        row.appendChild(h('a', { class: 'btn btn-sm practice-link notes-link', href: '#/lesson/' + lesson.id + '/notes' }, '📝 ' + t('notes.link')));
+      }
       var menu = HT.W.Reset.menu(lesson, {
         onQuiz: function () {
           st = practice ? null : (sessions[key] = newState(lesson));
@@ -637,6 +640,9 @@
         row.appendChild(change);
       } else if (lesson.practice && lesson.practice.length) {
         row.appendChild(h('a', { class: 'btn', href: '#/lesson/' + lesson.id + '/practice' }, '🎯 ' + t('quiz.practiceLink')));
+      }
+      if (HT.notes && HT.notes[lesson.id]) {
+        row.appendChild(h('a', { class: 'btn', href: '#/lesson/' + lesson.id + '/notes' }, '📝 ' + t('notes.link')));
       }
       row.appendChild(h('a', { class: 'btn', href: '#/lesson/' + lesson.id + '/1' }, '📖 ' + t('quiz.review')));
       row.appendChild(h('a', { class: 'btn btn-ghost', href: '#/' }, t('quiz.home')));

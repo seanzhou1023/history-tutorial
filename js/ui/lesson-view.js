@@ -29,6 +29,9 @@
     var all = readAllProgress();
     var keys = ids ? ids.map(function (id) { return HT.normalizeLessonId ? HT.normalizeLessonId(id) : String(id); }) : Object.keys(all);
     if (ids && HT.QuizView && HT.QuizView.resetSession) keys.forEach(function (k) { HT.QuizView.resetSession(k); });
+    // Saved class-notes worksheet attempts count as quiz progress too.
+    var notesKeys = ids ? keys : (HT.catalog || []).filter(function (l) { return l.notes; }).map(function (l) { return l.id; });
+    if (HT.NotesView) notesKeys.forEach(function (k) { HT.NotesView.clear(k); });
     keys.forEach(function (k) {
       if (!all[k]) return;
       if (what === 'quiz') {
@@ -37,6 +40,8 @@
         delete all[k].completed;
         delete all[k].practiceBest;
         delete all[k].practiceLast;
+        delete all[k].notesBest;
+        delete all[k].notesLast;
         if (!Object.keys(all[k]).length) delete all[k];
       } else {
         delete all[k];
@@ -47,9 +52,11 @@
   }
   function hasProgress(id, what) {
     var p = getProgress(id);
-    var attempt = !!(HT.QuizView && HT.QuizView.hasSession && HT.QuizView.hasSession(id));
-    if (what === 'quiz') return p.quizBest !== undefined || p.practiceBest !== undefined || attempt;
-    return p.max !== undefined || p.quizBest !== undefined || p.practiceBest !== undefined || attempt;
+    var attempt = !!(HT.QuizView && HT.QuizView.hasSession && HT.QuizView.hasSession(id)) ||
+      !!(HT.NotesView && HT.NotesView.hasSession(id));
+    var scores = p.quizBest !== undefined || p.practiceBest !== undefined || p.notesBest !== undefined;
+    if (what === 'quiz') return scores || attempt;
+    return p.max !== undefined || scores || attempt;
   }
   HT.progress = { get: getProgress, save: saveProgress, clear: clearProgress, has: hasProgress };
 

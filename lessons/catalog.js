@@ -8,6 +8,8 @@
  *      `pages`, and without `soon: true`). Add `practice: true` when the lesson
  *      has Extra practice generators.
  *   3. Add its title & description to js/i18n/ui.<lang>.js under `catalog.<key>`.
+ *   4. Optional: a class-notes worksheet quiz in notes.js (HT.registerNotes) and
+ *      `notes: true` on the entry (route #/lesson/<id>/notes).
  */
 (function () {
   'use strict';
@@ -15,6 +17,8 @@
 
   HT.lessons = {};
   HT.registerLesson = function (lesson) { HT.lessons[String(lesson.id)] = lesson; };
+  HT.notes = {};
+  HT.registerNotes = function (id, notes) { HT.notes[String(id)] = notes; };
 
   var ALIASES = { 'babylon': '1-3' };
 
@@ -26,7 +30,7 @@
       lessons: [
         { id: '1-1', code: '1.1', key: 'l1_1', soon: true },
         { id: '1-2', code: '1.2', key: 'l1_2', soon: true },
-        { id: '1-3', code: '1.3', key: 'l1_3', dir: 'lessons/ch01-mesopotamia/03-babylon/', pages: 13, practice: true },
+        { id: '1-3', code: '1.3', key: 'l1_3', dir: 'lessons/ch01-mesopotamia/03-babylon/', pages: 13, practice: true, notes: true },
         { id: '1-4', code: '1.4', key: 'l1_4', soon: true }
       ]
     },

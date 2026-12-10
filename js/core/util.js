@@ -132,6 +132,9 @@
     },
     set: function (key, value) {
       try { window.localStorage.setItem('ht.' + key, JSON.stringify(value)); } catch (e) { /* ignore */ }
+    },
+    remove: function (key) {
+      try { window.localStorage.removeItem('ht.' + key); } catch (e) { /* ignore */ }
     }
   };
 
