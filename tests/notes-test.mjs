@@ -53,7 +53,19 @@ const HELPERS = `(() => {
       }
     },
     check: () => document.querySelector('.np-check-btn').click(),
-    score: () => document.querySelector('.np-foot .np-score')?.textContent || ''
+    score: () => document.querySelector('.np-foot .np-score')?.textContent || '',
+    type: (id, text) => {
+      const i = document.querySelector('input.np-input[data-b="' + id + '"]');
+      if (!i) throw new Error('no input for blank ' + id);
+      i.focus();
+      i.value = text;
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    enter: (id) => {
+      const i = document.querySelector('input.np-input[data-b="' + id + '"]');
+      if (!i) throw new Error('no input for blank ' + id);
+      i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
   };
   return true;
 })()`;
@@ -192,7 +204,7 @@ try {
   await ev(`location.hash = '#/lesson/1-3/notes'`);
   await sleep(1000);
   await ev(HELPERS);
-  await ev(`document.querySelectorAll('.np-mode .seg button')[1].click()`);
+  await ev(`document.querySelectorAll('.np-check-mode .seg button')[1].click()`);
   await sleep(300);
   check(await ev(`!!document.querySelector('.modal')`), 'changing the checking mode asks before clearing answers');
   await ev(`document.querySelector('.modal .btn-primary').click()`);
@@ -221,6 +233,80 @@ try {
   await sleep(400);
   check(await ev(`HT.progress.get('1-3').notesBest === undefined && !document.querySelector('.np-blank.ok')`), 'clearing quiz scores also clears the notes quiz score and answers');
 
+  // 9. Typing mode: the matcher accepts every answer and its variants, and never a distractor.
+  const match = await ev(`(() => {
+    const d = __np.data(), m = (id, s) => HT.NotesView.matchTyped('1-3', id, s);
+    const out = { problems: [], checked: 0 };
+    d.blanks.forEach(bl => {
+      const ex = m(bl.id, bl.answer);
+      if (!ex || ex.close) out.problems.push('answer not exact #' + bl.id + ' ' + bl.answer);
+      (d.rules[bl.answer].alts || []).forEach(a => { if (!m(bl.id, a)) out.problems.push('alt rejected #' + bl.id + ' ' + a); });
+      bl.distractors.forEach(x => {
+        out.checked++;
+        if (!bl.correct.includes(x) && m(bl.id, x)) out.problems.push('distractor accepted #' + bl.id + ' ' + x);
+      });
+    });
+    const yes = [[0, 'Port City'], [1, 'euphrates'], [3, 'Sumuabum'], [4, 'Hamurabi'], [6, 'walls around the city'], [7, 'Temples'],
+      [13, 'an empire'], [17, '282'], [18, 'black stone pillar'], [19, 'big rock'], [21, 'know the laws.'], [30, 'twelve'], [39, 'three hundred'],
+      [71, 'Mushkhushshu'], [97, 'archaeological'], [137, 'third layer'], [146, 'oppresser'], [155, 'cyrus'], [157, 'rebuilt'], [74, 'snake']];
+    yes.forEach(([id, s]) => { if (!m(id, s)) out.problems.push('should accept #' + id + ' “' + s + '”'); });
+    const no = [[9, 'Mari'], [19, 'small rock'], [50, '2 layers'], [17, '12 laws'], [2, 'kingdom to an empire'], [126, 'illiterate']];
+    no.forEach(([id, s]) => { if (m(id, s)) out.problems.push('should reject #' + id + ' “' + s + '”'); });
+    out.close = !!(m(4, 'Hamurabi') || {}).close;
+    return out;
+  })()`);
+  check(match.problems.length === 0, `typed-answer matcher: every answer & variant accepted, ${match.checked} distractors rejected (${match.problems.slice(0, 6).join('; ')})`);
+  check(match.close, 'a small spelling slip (“Hamurabi”) is accepted as a near miss');
+
+  // 10. Typing + check after each page.
+  await ev(`document.querySelectorAll('.np-check-mode .seg button')[0].click()`);
+  await sleep(250);
+  await ev(`document.querySelectorAll('.np-input-mode .seg button')[1].click()`);
+  await sleep(450);
+  check(await ev(`document.querySelectorAll('.np-sheet input.np-input').length === 22 && document.querySelector('input.np-input[data-b="1"]').placeholder === '2 words'`), 'typing mode: page 1 shows 22 text fields (split blanks hint “2 words”)');
+  await ev(`(async () => {
+    const typed = ['Port City', 'euphrates', 'city to a kingdom', 'Sumuabum', 'Hamurabi', 'builder of the land', 'irrigation', 'walls around the city',
+      'built temples', 'Mari', 'Babylon', 'Larsa', 'conquering', 'an empire', 'completely destroyed', 'delegate', 'administrative', '282',
+      'black stone pillar', 'big rock', 'public place', ''];
+    for (let k = 0; k < typed.length; k++) { if (typed[k]) { __np.type(k, typed[k]); await new Promise(r => setTimeout(r, 10)); } }
+  })()`);
+  await sleep(200);
+  check(await ev(`!document.querySelector('.np-check-btn').disabled && document.querySelector('.np-foot .np-status').textContent.includes('21')`), 'typing mode: Check is available with one blank left empty');
+  check(await ev(`(() => { const i = document.querySelector('input.np-input[data-b="13"]'); return i.scrollWidth <= i.clientWidth + 1; })()`), 'typing mode: a field grows to fit a longer answer (“an empire”)');
+  await shot('notes-d-en-typing-filled');
+  await ev(`__np.check()`);
+  await sleep(300);
+  check(await ev(`!!document.querySelector('.modal')`), 'typing mode: checking with an empty blank asks first');
+  await ev(`document.querySelector('.modal .btn-primary').click()`);
+  await sleep(600);
+  check((await ev(`__np.score()`)).includes('20 / 22'), 'typing mode: page 1 graded 20 / 22 (one wrong, one empty; case, articles, key words, “King” and the any-order list all accepted)');
+  check(await ev(`!!document.querySelector('.np-blank[data-b="4"] .np-spell') && document.querySelector('.np-blank[data-b="9"] .np-fix').textContent === 'Elam'`), 'typing mode: near miss shows the correct spelling; wrong answer shows the right one');
+  await shot('notes-d-en-typing-checked');
+
+  // 11. Typing + check right away (Enter checks; “Show answer” after a wrong try).
+  await ev(`document.querySelectorAll('.np-check-mode .seg button')[1].click()`);
+  await sleep(250);
+  await ev(`document.querySelector('.modal .btn-primary').click()`);
+  await sleep(450);
+  await ev(`__np.type(0, 'desert oasis'); __np.enter(0)`);
+  await sleep(150);
+  check(await ev(`!__np.state().lock[0] && !!document.querySelector('.np-blank[data-b="0"] .np-reveal') && document.activeElement.dataset.b === '0'`), 'instant typing: a wrong answer keeps the blank open and offers “Show answer”');
+  await ev(`__np.type(0, 'port city'); __np.enter(0)`);
+  await sleep(150);
+  check(await ev(`!!__np.state().lock[0] && document.activeElement.dataset.b === '1'`), 'instant typing: Enter on a right answer locks it and jumps to the next blank');
+  await ev(`__np.type(1, 'nile'); __np.enter(1)`);
+  await sleep(120);
+  await ev(`document.querySelector('.np-blank[data-b="1"] .np-reveal').click()`);
+  await sleep(150);
+  check(await ev(`!!__np.state().revealed[1] && document.querySelector('.np-blank[data-b="1"] .np-fix').textContent === 'Euphrates River'`), 'instant typing: “Show answer” fills in the answer (counted as a mistake)');
+  await shot('notes-d-en-typing-instant', false);
+  await ev(`(async () => {
+    const d = __np.data();
+    for (const id of d.pages[0].blanks.slice(2)) { __np.type(id, d.blanks[id].answer); __np.enter(id); await new Promise(r => setTimeout(r, 15)); }
+  })()`);
+  await sleep(800);
+  check((await ev(`__np.score()`)).includes('20 / 22'), 'instant typing: page score counts first tries only (20 / 22)');
+
   /* ---------------- mobile, Chinese ---------------- */
   console.log('== mobile zh');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -243,6 +329,18 @@ try {
   await sleep(600);
   check((await ev(`__np.score()`)).includes('22 / 22'), 'mobile: page 1 all correct (22 / 22)');
   await shot('notes-m-zh-p1-checked');
+
+  // Typing on a phone: big enough text (no zoom-in on iPhone) and no sideways scrolling.
+  await ev(`document.querySelectorAll('.np-input-mode .seg button')[1].click()`);
+  await sleep(300);
+  await ev(`document.querySelector('.modal .btn-primary').click()`);
+  await sleep(500);
+  const mob = await ev(`({ n: document.querySelectorAll('.np-sheet input.np-input').length, fs: parseFloat(getComputedStyle(document.querySelector('input.np-input')).fontSize), w: document.documentElement.scrollWidth })`);
+  check(mob.n === 22 && mob.fs >= 16 && mob.w <= 392, `mobile typing: 22 fields, ${mob.fs}px text (≥16px), no sideways scroll (${mob.w}px)`);
+  await ev(`__np.type(0, 'port city'); __np.type(1, 'Euphrates River'); __np.type(2, 'city to a kingdom'); document.querySelector('input.np-input[data-b="3"]').focus()`);
+  await sleep(300);
+  check(await ev(`[0, 1, 2].every(id => { const i = document.querySelector('input.np-input[data-b="' + id + '"]'); return i.scrollWidth <= i.clientWidth + 1; }) && document.documentElement.scrollWidth <= 392`), 'mobile typing: fields grow to show the whole typed answer');
+  await shot('notes-m-zh-typing', false);
 
   console.log(`\n== problems (${problems.length})`);
   problems.forEach(p => console.log(' - ' + p));

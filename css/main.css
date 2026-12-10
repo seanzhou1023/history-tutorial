@@ -758,6 +758,25 @@ code.sym {
 .np-blank.static { cursor: default; }
 @keyframes npFlash { 0%, 100% { background: transparent; } 25%, 60% { background: var(--bad-soft); box-shadow: 0 0 0 2px var(--bad); } }
 
+/* typing mode: the blank is a text field drawn as an underline */
+.np-blank.typing { padding: 0; cursor: text; }
+.np-input {
+  font-family: "Bradley Hand", "Segoe Print", "Chalkboard SE", "Comic Sans MS", "Marker Felt", cursive;
+  font-size: 1em; color: #2f45b5; background: transparent; border: 0; border-bottom: 1.6px solid #2a2a2a;
+  border-radius: 0; padding: 0 4px; height: 1.55em; line-height: 1.4; max-width: 100%; vertical-align: baseline;
+  outline: none; transition: background .15s, box-shadow .15s, border-color .15s;
+}
+.np-input::placeholder { color: #a8a294; font: italic 500 13px var(--font); }
+.np-input:hover { border-bottom-color: #2563eb; }
+.np-input:focus { background: #e8f0ff; box-shadow: 0 0 0 2px #2563eb; border-radius: 6px 6px 0 0; }
+.np-blank.tried .np-input { border-bottom-color: var(--bad); }
+.np-reveal {
+  margin-left: 6px; font: 700 12.5px/1 var(--font); color: var(--c-gate); background: #eef3ff;
+  border: 1px solid #c9d8ff; border-radius: 999px; padding: 5px 9px; vertical-align: middle; white-space: nowrap;
+}
+.np-reveal:hover { background: #e0e9ff; }
+.np-spell { font: 700 .62em/1 var(--font); color: #b7791f; background: #fff4d6; border-radius: 999px; padding: 2px 6px; margin-left: 4px; white-space: nowrap; vertical-align: middle; }
+
 /* page footer */
 .np-foot {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 22px; padding-top: 14px;
@@ -879,6 +898,7 @@ body.np-tray-open .toast { bottom: 280px; }
   .np-snip { font-size: 14.5px; margin: 4px 0 8px; }
   .np-tray-hint { display: none; }
   .np-quiz-link { display: none; }
+  .np-input { font-size: 16.5px; }
   body.np-tray-open .app { padding-bottom: 380px; }
 }
 

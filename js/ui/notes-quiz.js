@@ -1,14 +1,22 @@
 /*
  * notes-quiz.js — the "class-notes" quiz: the original worksheet, word for word,
- * where every blank becomes a multiple-choice pick.   Route: #/lesson/<id>/notes
+ * where every blank is filled in.   Route: #/lesson/<id>/notes
  *
- * Data comes from HT.notes[lessonId] (see lessons/…/notes.js). Two ways to check:
+ * Data comes from HT.notes[lessonId] (see lessons/…/notes.js).
+ * Two ways to answer:
+ *   choice   — tap a blank and pick from 4 options in the tray at the bottom
+ *   type     — type the missing words straight into the blank
+ * Two ways to check:
  *   page     — fill a whole page, then press "Check this page" (like a test)
- *   instant  — every pick is checked right away; a blank only counts as correct
- *              when it was right on the first try
+ *   instant  — every answer is checked right away; a blank only counts as correct
+ *              when it was right on the first try (and without "Show answer")
  *
- * Answers are stored as option indices in localStorage (ht.notes.<lessonId>), so a
- * learner can leave and continue later, and switching language keeps everything.
+ * Typed answers ignore capital letters, punctuation, a leading "a/an/the/King" and
+ * small spelling slips (shown with the correct spelling). Long answers can be
+ * matched by key words (see `typing` in notes.js).
+ *
+ * The attempt is saved in localStorage (ht.notes.<lessonId>), so a learner can
+ * leave and continue later, and switching language keeps everything.
  */
 (function () {
   'use strict';
@@ -34,6 +42,73 @@
     var d = document.createElement('div');
     d.innerHTML = html;
     return d.textContent;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Typed-answer matching                                                */
+  /* ------------------------------------------------------------------ */
+  function norm(s) {
+    return String(s || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')   // Mušḫuššu -> Mushussu
+      .toLowerCase()
+      .replace(/[\u2018\u2019'`\u00b4]/g, '')             // snake’s -> snakes
+      .replace(/[\u2010-\u2015\-]/g, ' ')                  // Indo-European -> indo european
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function core(s) { return norm(s).replace(/^(?:(?:a|an|the|king)\s+)+/, '').replace(/\s+ii$/, ''); }
+  function compact(s) { return core(s).replace(/\s+/g, ''); }
+
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    var prev = range(b.length + 1), cur;
+    for (var i = 1; i <= a.length; i++) {
+      cur = [i];
+      var best = i;
+      for (var j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+        if (cur[j] < best) best = cur[j];
+      }
+      if (best > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function tolerance(len) { return len >= 10 ? 2 : len >= 6 ? 1 : 0; }
+
+  /** Does typed text match one answer? -> null | { close: true when only a small spelling slip } */
+  function matchAnswer(data, raw, ans) {
+    var c = compact(raw);
+    if (!c) return null;
+    var rule = data.rules[ans] || { alts: [], keys: null };
+    var cands = [ans].concat(rule.alts);
+    var i;
+    for (i = 0; i < cands.length; i++) { if (compact(cands[i]) === c) return { close: false }; }
+    if (rule.keys) {
+      var words = ' ' + core(raw);
+      var ok = rule.keys.every(function (grp) { return grp.some(function (k) { return words.indexOf(' ' + k) >= 0; }); });
+      if (ok) return { close: false };
+    }
+    for (i = 0; i < cands.length; i++) {
+      var cc = compact(cands[i]);
+      var tol = tolerance(cc.length);
+      // A spelling slip never changes a number ("2 layers" is not "3 layers").
+      if (c.replace(/\D/g, '') !== cc.replace(/\D/g, '')) continue;
+      if (tol && lev(c, cc, tol) <= tol) return { close: true };
+    }
+    return null;
+  }
+
+  /** Typed text for a blank -> { answer, close } | null. A grouped blank accepts any answer of its group. */
+  function matchTyped(data, id, raw) {
+    var bl = data.blanks[id];
+    var answers = [bl.answer].concat(bl.correct.filter(function (a) { return a !== bl.answer; }));
+    var best = null;
+    answers.forEach(function (a) {
+      var m = matchAnswer(data, raw, a);
+      if (m && (!best || (best.close && !m.close))) best = { answer: a, close: m.close };
+    });
+    return best;
   }
 
   /* ------------------------------------------------------------------ */
@@ -93,17 +168,32 @@
       var longest = opts.reduce(function (mx, o) { return Math.max(mx, o.length); }, 0);
       bl.width = Math.max(64, Math.min(300, Math.round(longest * 8.2 + 18)));
     });
-    return (compiled[id] = { id: id, pages: pages, blanks: blanks, groups: groups });
+    // Typing rules per answer.
+    var typing = src.typing || {}, rules = {};
+    blanks.forEach(function (bl) {
+      if (rules[bl.answer]) return;
+      var r = typing[bl.answer] || {};
+      rules[bl.answer] = {
+        alts: r.alts || [],
+        keys: r.keys ? r.keys.split('+').map(function (grp) { return grp.split('/').map(norm); }) : null
+      };
+    });
+    return (compiled[id] = { id: id, pages: pages, blanks: blanks, groups: groups, rules: rules });
   }
 
   /* ------------------------------------------------------------------ */
   /* State                                                                */
   /* ------------------------------------------------------------------ */
-  function freshState(data, mode) {
+  var MAPS = ['orders', 'ans', 'lock', 'tries', 'checked', 'typed', 'matched', 'close', 'revealed'];
+
+  function freshState(data, mode, input) {
     var st = {
-      v: VERSION, n: data.blanks.length, mode: mode === 'instant' ? 'instant' : 'page',
-      view: 'page', page: 0, orders: {}, ans: {}, lock: {}, tries: {}, checked: {}, done: null, celebrated: false
+      v: VERSION, n: data.blanks.length,
+      mode: mode === 'instant' ? 'instant' : 'page',
+      input: input === 'type' ? 'type' : 'choice',
+      view: 'page', page: 0, done: null, celebrated: false
     };
+    MAPS.forEach(function (k) { st[k] = {}; });
     data.blanks.forEach(function (bl) { st.orders[bl.id] = util.shuffle(range(bl.options.length)); });
     return st;
   }
@@ -111,9 +201,8 @@
   function readState(data) {
     var st = util.store.get(storeKey(data.id), null);
     if (!st || st.v !== VERSION || st.n !== data.blanks.length) return null;
-    ['orders', 'ans', 'lock', 'tries', 'checked'].forEach(function (k) {
-      if (!st[k] || typeof st[k] !== 'object') st[k] = {};
-    });
+    MAPS.forEach(function (k) { if (!st[k] || typeof st[k] !== 'object') st[k] = {}; });
+    if (st.input !== 'type') st.input = 'choice';
     data.blanks.forEach(function (bl) {
       var o = st.orders[bl.id];
       if (!Array.isArray(o) || o.length !== bl.options.length) st.orders[bl.id] = util.shuffle(range(bl.options.length));
@@ -126,17 +215,28 @@
     var oi = st.ans[id];
     return oi === undefined || oi === null ? null : data.blanks[id].options[oi];
   }
-  /** Right, and right on the first try (wrong tries only exist in instant mode). */
-  function isCorrect(st, id) { return !!st.lock[id] && !(st.tries[id] && st.tries[id].length); }
-  function hasAnswers(st) { return Object.keys(st.ans).length > 0 || Object.keys(st.tries).length > 0; }
+  /** The answer a locked blank stands for (the option picked, or the answer the typing matched). */
+  function answerOf(data, st, id) { return st.input === 'type' ? (st.matched[id] || null) : chosenText(data, st, id); }
+  function typedText(st, id) { return String(st.typed[id] || '').trim(); }
+  /** Right on the first try, without "Show answer". */
+  function isCorrect(st, id) {
+    return !!st.lock[id] && !(st.tries[id] && st.tries[id].length) && !st.revealed[id];
+  }
+  function hasAnswers(st) {
+    return Object.keys(st.ans).length > 0 || Object.keys(st.tries).length > 0 || Object.keys(st.revealed).length > 0 ||
+      Object.keys(st.typed).some(function (k) { return String(st.typed[k] || '').trim() !== ''; });
+  }
+  function isFilled(st, id) {
+    if (st.mode === 'instant') return !!st.lock[id];
+    return st.input === 'type' ? typedText(st, id) !== '' : st.ans[id] !== undefined;
+  }
 
-  /** Instant mode: is option oi right for this blank? (A group answer can't be used twice.) */
-  function isRight(data, st, id, oi) {
-    var bl = data.blanks[id], txt = bl.options[oi];
-    if (bl.correct.indexOf(txt) < 0) return false;
-    if (!bl.group) return true;
-    return !data.groups[bl.group].blanks.some(function (o) {
-      return o !== id && st.lock[o] && chosenText(data, st, o) === txt;
+  /** Is a group answer already used by another locked blank? */
+  function groupTaken(data, st, id, answer) {
+    var bl = data.blanks[id];
+    if (!bl.group) return false;
+    return data.groups[bl.group].blanks.some(function (o) {
+      return o !== id && st.lock[o] && answerOf(data, st, o) === answer;
     });
   }
 
@@ -146,29 +246,41 @@
     var used = {};
     ids.forEach(function (id) {
       var bl = data.blanks[id];
-      if (bl.group && st.lock[id]) (used[bl.group] = used[bl.group] || []).push(chosenText(data, st, id));
+      if (bl.group && st.lock[id]) (used[bl.group] = used[bl.group] || []).push(answerOf(data, st, id));
     });
     ids.forEach(function (id) {
       if (st.lock[id]) return;
-      var bl = data.blanks[id], txt = chosenText(data, st, id);
-      var ok = txt !== null && bl.correct.indexOf(txt) >= 0;
-      if (ok && bl.group) {
-        var u = used[bl.group] = used[bl.group] || [];
-        if (u.indexOf(txt) >= 0) ok = false; else u.push(txt);
+      var bl = data.blanks[id];
+      var answer = null, close = false;
+      if (st.input === 'type') {
+        var m = typedText(st, id) ? matchTyped(data, id, typedText(st, id)) : null;
+        if (m) { answer = m.answer; close = m.close; }
+      } else {
+        var txt = chosenText(data, st, id);
+        if (txt !== null && bl.correct.indexOf(txt) >= 0) answer = txt;
       }
-      if (ok) st.lock[id] = true;
+      if (answer !== null && bl.group) {
+        var u = used[bl.group] = used[bl.group] || [];
+        if (u.indexOf(answer) >= 0) answer = null; else u.push(answer);
+      }
+      if (answer === null) return;
+      st.lock[id] = true;
+      if (st.input === 'type') {
+        st.matched[id] = answer;
+        if (close) st.close[id] = true;
+      }
     });
     st.checked[p] = true;
   }
 
-  /** The answer to show for every blank on a page that isn't right yet. */
+  /** The answer to show for every blank on a page. */
   function expectedAnswers(data, st, p) {
     var map = {}, taken = {};
     var ids = data.pages[p].blanks;
     ids.forEach(function (id) {
       var bl = data.blanks[id];
       if (!st.lock[id]) return;
-      map[id] = chosenText(data, st, id);
+      map[id] = answerOf(data, st, id) || bl.answer;
       if (bl.group) (taken[bl.group] = taken[bl.group] || []).push(map[id]);
     });
     ids.forEach(function (id) {
@@ -187,7 +299,7 @@
     var ids = data.pages[p].blanks;
     var filled = 0, ok = 0;
     ids.forEach(function (id) {
-      if (st.mode === 'instant' ? st.lock[id] : st.ans[id] !== undefined) filled++;
+      if (isFilled(st, id)) filled++;
       if (isCorrect(st, id)) ok++;
     });
     return { total: ids.length, filled: filled, ok: ok, checked: !!st.checked[p] };
@@ -196,7 +308,7 @@
   function totals(data, st) {
     var ok = 0, filled = 0;
     data.blanks.forEach(function (bl) {
-      if (st.mode === 'instant' ? st.lock[bl.id] : st.ans[bl.id] !== undefined) filled++;
+      if (isFilled(st, bl.id)) filled++;
       if (st.checked[bl.page] && isCorrect(st, bl.id)) ok++;
     });
     var total = data.blanks.length;
@@ -217,7 +329,7 @@
       root.appendChild(h('div', { class: 'boot-msg' }, t('ui.loadError')));
       return { destroy: function () { root.remove(); } };
     }
-    var st = readState(data) || freshState(data, 'page');
+    var st = readState(data) || freshState(data, 'page', 'choice');
     var active = null;
     var blankEls = {};
     var expectedNow = {};
@@ -226,13 +338,14 @@
     var overallEl = null;
     var figViews = [];
     var flashTimer = null;
+    var chromeRaf = 0;
     var tray = buildTray();
     document.body.appendChild(tray.el);
 
     function save() { util.store.set(storeKey(data.id), st); }
-
+    function typing() { return st.input === 'type'; }
     function canEdit(id) { return !st.checked[data.blanks[id].page] && !st.lock[id]; }
-    function isOpen(id) { return st.mode === 'instant' ? !st.lock[id] : st.ans[id] === undefined; }
+    function isOpen(id) { return !isFilled(st, id); }
 
     function btnRight(label, fn, cls, icon) {
       var b = HT.W.button(label, fn, cls, icon);
@@ -245,6 +358,14 @@
       figViews = [];
     }
 
+    function restart(mode, input) {
+      st = freshState(data, mode, input);
+      save();
+      active = null;
+      tray.hide();
+      render();
+    }
+
     /* ---------------- whole-page render ---------------- */
     function render() {
       destroyFigs();
@@ -252,7 +373,8 @@
       footer = null;
       util.clear(root);
       root.appendChild(titleRow());
-      root.appendChild(h('p', { class: 'muted np-intro', html: util.richInline(t('notes.intro')) }));
+      var intro = typing() ? (st.mode === 'instant' ? 'notes.introTypeInstant' : 'notes.introType') : 'notes.intro';
+      root.appendChild(h('p', { class: 'muted np-intro', html: util.richInline(t(intro)) }));
       root.appendChild(toolbar());
       tabsEl = h('div', { class: 'np-tabs', role: 'tablist', 'aria-label': t('notes.link') });
       root.appendChild(tabsEl);
@@ -260,6 +382,7 @@
       if (st.view === 'results' && tot.allChecked) root.appendChild(resultsCard());
       else { st.view = 'page'; root.appendChild(sheet(st.page)); }
       paintTabs();
+      if (typing()) { tray.hide(); return; }
       if (active !== null && (st.view !== 'page' || data.blanks[active].page !== st.page || !canEdit(active))) closeTray();
       else if (active !== null) { paintBlank(active); tray.show(active); }
     }
@@ -269,34 +392,39 @@
       row.appendChild(h('span', { class: 'spacer' }));
       row.appendChild(h('a', { class: 'btn btn-sm np-quiz-link', href: '#/lesson/' + lesson.id + '/quiz' }, '✎ ' + t('notes.lessonQuiz')));
       var menu = HT.W.Reset.menu(lesson, {
-        onQuiz: function () { st = freshState(data, st.mode); save(); active = null; render(); window.scrollTo({ top: 0 }); },
+        onQuiz: function () { restart(st.mode, st.input); window.scrollTo({ top: 0 }); },
         onLesson: function () { location.hash = '#/lesson/' + lesson.id + '/1'; }
       });
       if (menu) row.appendChild(menu);
       return row;
     }
 
+    /** A setting that restarts the worksheet (asks first when there are answers). */
+    function settingSwitch(items, value, title, apply) {
+      var seg = HT.W.segmented(items, value, function (v) {
+        if (v === value) return;
+        if (!hasAnswers(st)) { apply(v); return; }
+        seg.set(value);
+        HT.W.confirm({ title: title, message: t('notes.modeSwitchMsg'), confirmLabel: t('notes.modeSwitchConfirm') })
+          .then(function (yes) { if (yes) apply(v); });
+      }, { pc: 'var(--c-gate)' });
+      return seg;
+    }
+
     function toolbar() {
-      var seg = HT.W.segmented([
+      var inputSeg = settingSwitch([
+        { value: 'choice', label: t('notes.inputChoice') },
+        { value: 'type', label: t('notes.inputType') }
+      ], st.input, t('notes.inputSwitchTitle'), function (v) { restart(st.mode, v); });
+      var checkSeg = settingSwitch([
         { value: 'page', label: t('notes.modePage') },
         { value: 'instant', label: t('notes.modeInstant') }
-      ], st.mode, function (v) {
-        if (v === st.mode) return;
-        if (!hasAnswers(st)) { st = freshState(data, v); save(); active = null; render(); return; }
-        seg.set(st.mode);
-        HT.W.confirm({ title: t('notes.modeSwitchTitle'), message: t('notes.modeSwitchMsg'), confirmLabel: t('notes.modeSwitchConfirm') })
-          .then(function (yes) {
-            if (!yes) return;
-            st = freshState(data, v);
-            save();
-            active = null;
-            render();
-          });
-      }, { pc: 'var(--c-gate)' });
+      ], st.mode, t('notes.modeSwitchTitle'), function (v) { restart(v, st.input); });
       overallEl = h('div', { class: 'np-overall' });
       paintOverall();
       return h('div', { class: 'np-toolbar' },
-        h('div', { class: 'np-mode' }, h('span', { class: 'small muted' }, t('notes.modeLabel')), seg.el),
+        h('div', { class: 'np-mode np-input-mode' }, h('span', { class: 'small muted' }, t('notes.inputLabel')), inputSeg.el),
+        h('div', { class: 'np-mode np-check-mode' }, h('span', { class: 'small muted' }, t('notes.modeLabel')), checkSeg.el),
         overallEl);
     }
 
@@ -341,6 +469,12 @@
       if (footer) footer.paint();
     }
 
+    /** Typing updates the counters at most once per frame. */
+    function scheduleChrome() {
+      cancelAnimationFrame(chromeRaf);
+      chromeRaf = requestAnimationFrame(refreshChrome);
+    }
+
     function scrollToTopOf(el) {
       if (!el) return;
       var top = el.getBoundingClientRect().top + window.scrollY - 76;
@@ -371,7 +505,7 @@
     function sheet(p) {
       var pg = data.pages[p];
       expectedNow = expectedAnswers(data, st, p);
-      var el = h('article', { class: 'np-sheet', 'aria-label': t('notes.pageOf', { n: p + 1, total: data.pages.length }) });
+      var el = h('article', { class: 'np-sheet' + (typing() ? ' typing' : ''), 'aria-label': t('notes.pageOf', { n: p + 1, total: data.pages.length }) });
       el.appendChild(h('div', { class: 'np-pageno' }, t('notes.pageOf', { n: p + 1, total: data.pages.length })));
       pg.blocks.forEach(function (blk) {
         var b = blockEl(blk, true);
@@ -404,71 +538,115 @@
     }
 
     function blankEl(id) {
-      var b = h('span', { class: 'np-blank', role: 'button', tabindex: '0', 'data-b': String(id) });
-      b.addEventListener('click', function () { activate(id); });
-      b.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(id); }
-      });
+      var b;
+      if (typing()) {
+        b = h('span', { class: 'np-blank', 'data-b': String(id) });
+        b.addEventListener('click', function (ev) {
+          var inp = b.querySelector('input.np-input');
+          if (inp && ev.target === b) inp.focus();
+        });
+      } else {
+        b = h('span', { class: 'np-blank', role: 'button', tabindex: '0', 'data-b': String(id) });
+        b.addEventListener('click', function () { activate(id); });
+        b.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(id); }
+        });
+      }
       blankEls[id] = b;
       paintBlank(id);
       return b;
+    }
+
+    function blankWidth(bl) {
+      return Math.round(bl.width * (window.innerWidth < 640 ? 0.72 : 1));
+    }
+
+    /** What a locked or checked blank shows: [content nodes, class, aria label]. */
+    function resultView(id, pos, exp) {
+      var bl = data.blanks[id];
+      var tries = st.tries[id] || [];
+      var answer = answerOf(data, st, id);
+      var shown = typing() ? (typedText(st, id) || answer) : answer;
+      if (isCorrect(st, id)) {
+        var nodes = [h('span', { class: 'np-ans' }, shown), h('span', { class: 'np-mark', 'aria-hidden': 'true' }, '✓')];
+        if (typing() && st.close[id]) nodes.push(h('span', { class: 'np-spell' }, t('notes.spelling', { word: answer })));
+        return { nodes: nodes, cls: 'ok', label: t('notes.blankRight', { n: pos, answer: shown }) };
+      }
+      var wrong, right;
+      if (st.lock[id]) {
+        // Instant mode: right after a wrong try, or answer shown.
+        wrong = tries.length ? (typing() ? tries[0] : bl.options[tries[0]]) : '—';
+        right = answer || bl.answer;
+      } else {
+        wrong = typing() ? (typedText(st, id) || '—') : (chosenText(data, st, id) || '—');
+        right = exp[id] || bl.answer;
+      }
+      return {
+        nodes: [h('span', { class: 'np-ans' }, h('s', null, wrong), ' ', h('span', { class: 'np-fix' }, right))],
+        cls: st.lock[id] ? 'retried' : 'bad',
+        label: t('notes.blankWrong', { n: pos, answer: wrong, right: right })
+      };
     }
 
     function paintBlank(id) {
       var b = blankEls[id];
       if (!b) return;
       var bl = data.blanks[id];
-      var ans = chosenText(data, st, id);
       var tries = st.tries[id] || [];
       var pos = data.pages[bl.page].blanks.indexOf(id) + 1;
+      var editable = canEdit(id);
+
+      if (typing() && editable) {
+        var inp = b.querySelector('input.np-input');
+        if (!inp) { util.clear(b); inp = makeInput(id, pos); b.appendChild(inp); }
+        var rev = b.querySelector('.np-reveal');
+        if (st.mode === 'instant' && tries.length && !rev) {
+          rev = h('button', { type: 'button', class: 'np-reveal' }, '💡 ' + t('notes.showAnswer'));
+          rev.addEventListener('click', function () { reveal(id); });
+          b.appendChild(rev);
+        }
+        b.className = 'np-blank typing' + (tries.length ? ' tried' : '');
+        return;
+      }
+
+      var ans = chosenText(data, st, id);
       var cls = 'np-blank';
       var label;
       util.clear(b);
-      if (st.lock[id] && !tries.length) {
-        cls += ' ok';
-        b.appendChild(h('span', { class: 'np-ans' }, ans));
-        b.appendChild(h('span', { class: 'np-mark', 'aria-hidden': 'true' }, '✓'));
-        label = t('notes.blankRight', { n: pos, answer: ans });
-      } else if (st.lock[id]) {
-        // Instant mode: right, but only after a wrong try.
-        cls += ' retried';
-        b.appendChild(h('span', { class: 'np-ans' }, h('s', null, bl.options[tries[0]]), ' ', h('span', { class: 'np-fix' }, ans)));
-        label = t('notes.blankWrong', { n: pos, answer: bl.options[tries[0]], right: ans });
-      } else if (st.checked[bl.page]) {
-        // Page mode: graded wrong.
-        var right = expectedNow[id] || bl.answer;
-        cls += ' bad';
-        b.appendChild(h('span', { class: 'np-ans' }, h('s', null, ans || '—'), ' ', h('span', { class: 'np-fix' }, right)));
-        label = t('notes.blankWrong', { n: pos, answer: ans || '—', right: right });
+      if (st.lock[id] || st.checked[bl.page]) {
+        var view = resultView(id, pos, expectedNow);
+        view.nodes.forEach(function (n) { b.appendChild(n); });
+        cls += ' ' + view.cls;
+        label = view.label;
       } else if (ans !== null) {
         cls += ' filled';
         b.appendChild(h('span', { class: 'np-ans' }, ans));
         label = t('notes.blankFilled', { n: pos, answer: ans });
       } else {
         cls += ' empty' + (tries.length ? ' tried' : '');
-        var narrow = window.innerWidth < 640;
-        var width = Math.round(bl.width * (narrow ? 0.72 : 1));
+        var width = blankWidth(bl);
         var gap = 8;
         var segW = Math.max(26, Math.round((width - gap * (bl.segs - 1)) / bl.segs));
         for (var i = 0; i < bl.segs; i++) b.appendChild(h('span', { class: 'np-seg', style: { width: segW + 'px' } }));
         label = t('notes.blankEmpty', { n: pos });
       }
       if (id === active) cls += ' active';
-      if (!canEdit(id)) cls += ' locked';
+      if (!editable) cls += ' locked';
       b.className = cls;
-      b.setAttribute('aria-label', label);
-      b.setAttribute('aria-disabled', String(!canEdit(id)));
+      if (!typing()) {
+        b.setAttribute('aria-label', label);
+        b.setAttribute('aria-disabled', String(!editable));
+      } else {
+        b.setAttribute('aria-label', label);
+      }
     }
 
     function staticBlank(id, exp) {
-      var bl = data.blanks[id];
-      var ans = chosenText(data, st, id);
-      var tries = st.tries[id] || [];
-      if (isCorrect(st, id)) return h('span', { class: 'np-blank ok static' }, h('span', { class: 'np-ans' }, ans));
-      var wrongTxt = st.lock[id] ? bl.options[tries[0]] : (ans || '—');
-      var right = st.lock[id] ? ans : (exp[id] || bl.answer);
-      return h('span', { class: 'np-blank bad static' },
-        h('span', { class: 'np-ans' }, h('s', null, wrongTxt), ' ', h('span', { class: 'np-fix' }, right)));
+      var pos = data.pages[data.blanks[id].page].blanks.indexOf(id) + 1;
+      var view = resultView(id, pos, exp);
+      var el = h('span', { class: 'np-blank static ' + view.cls });
+      view.nodes.forEach(function (n) { el.appendChild(n); });
+      return el;
     }
 
     function flash(id) {
@@ -481,8 +659,144 @@
       flashTimer = setTimeout(function () { if (b) b.classList.remove('flash-bad'); }, 700);
     }
 
-    /* ---------------- picking answers ---------------- */
+    /* ---------------- typing ---------------- */
+    var measureCtx = null;
+    /** Grow a text field to fit what was typed (CSS max-width keeps it inside the line). */
+    function fitInput(inp, base) {
+      if (!inp.isConnected) return;
+      var cs = getComputedStyle(inp);
+      measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+      measureCtx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      var w = Math.ceil(measureCtx.measureText(inp.value || '').width + 18);
+      inp.style.width = Math.max(base, w) + 'px';
+    }
+
+    function makeInput(id, pos) {
+      var bl = data.blanks[id];
+      var base = blankWidth(bl);
+      var inp = h('input', {
+        type: 'text', class: 'np-input', 'data-b': String(id),
+        placeholder: bl.segs > 1 ? t('notes.wordsHint', { n: bl.segs }) : '',
+        autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false',
+        enterkeyhint: st.mode === 'instant' ? 'done' : 'next',
+        'aria-label': t('notes.typeLabel', { n: pos }),
+        style: { width: base + 'px' }
+      });
+      inp.value = st.typed[id] || '';
+      inp.addEventListener('input', function () {
+        st.typed[id] = inp.value;
+        save();
+        fitInput(inp, base);
+        scheduleChrome();
+      });
+      inp.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); typedEnter(id); }
+      });
+      if (inp.value) requestAnimationFrame(function () { fitInput(inp, base); });
+      return inp;
+    }
+
+    function inputOf(id) {
+      var b = blankEls[id];
+      return b ? b.querySelector('input.np-input') : null;
+    }
+
+    function focusInput(id, select) {
+      var inp = inputOf(id);
+      if (!inp) return false;
+      inp.focus({ preventScroll: true });
+      if (select) inp.select();
+      var r = inp.getBoundingClientRect();
+      if (r.top < 80 || r.bottom > window.innerHeight - 40) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + r.top - window.innerHeight / 3), behavior: util.reducedMotion ? 'auto' : 'smooth' });
+      }
+      return true;
+    }
+
+    /** Move to the next blank that still needs an answer (in page mode, simply the next blank). */
+    function focusNextTyped(id) {
+      var ids = data.pages[data.blanks[id].page].blanks;
+      var at = ids.indexOf(id);
+      var k, cand;
+      if (st.mode === 'page') {
+        for (k = at + 1; k < ids.length; k++) { if (canEdit(ids[k])) { focusInput(ids[k]); return; } }
+      } else {
+        for (k = 1; k < ids.length; k++) {
+          cand = ids[(at + k) % ids.length];
+          if (canEdit(cand)) { focusInput(cand); return; }
+        }
+      }
+      var cur = inputOf(id);
+      if (cur) cur.blur();
+      if (footer && footer.checkBtn) {
+        footer.el.scrollIntoView({ behavior: util.reducedMotion ? 'auto' : 'smooth', block: 'center' });
+        footer.checkBtn.focus({ preventScroll: true });
+      }
+    }
+
+    function typedEnter(id) {
+      if (!canEdit(id)) return;
+      if (st.mode !== 'instant') { focusNextTyped(id); return; }
+      var raw = typedText(st, id);
+      if (!raw) return;
+      var p = data.blanks[id].page;
+      var m = matchTyped(data, id, raw);
+      if (m && groupTaken(data, st, id, m.answer)) m = null;
+      if (m) {
+        st.lock[id] = true;
+        st.matched[id] = m.answer;
+        if (m.close) st.close[id] = true;
+        HT.audio.sfx('correct');
+        save();
+        paintBlank(id);
+        if (pageComplete(p)) return;
+        refreshChrome();
+        focusNextTyped(id);
+      } else {
+        var tr = st.tries[id] = st.tries[id] || [];
+        if (tr.indexOf(raw) < 0) tr.push(raw);
+        HT.audio.sfx('wrong');
+        save();
+        paintBlank(id);
+        flash(id);
+        refreshChrome();
+        focusInput(id, true);
+      }
+    }
+
+    /** Instant typing: give up on a blank — show the answer (counts as a mistake). */
+    function reveal(id) {
+      if (!canEdit(id)) return;
+      var bl = data.blanks[id];
+      var answer = bl.answer;
+      if (bl.group) {
+        answer = [bl.answer].concat(bl.correct).filter(function (a) { return !groupTaken(data, st, id, a); })[0] || bl.answer;
+      }
+      st.revealed[id] = true;
+      st.lock[id] = true;
+      st.matched[id] = answer;
+      st.typed[id] = answer;
+      HT.audio.sfx('tap');
+      save();
+      paintBlank(id);
+      if (pageComplete(bl.page)) return;
+      refreshChrome();
+      focusNextTyped(id);
+    }
+
+    /** Instant mode: is every blank on the page done? Then the page is checked. */
+    function pageComplete(p) {
+      if (!data.pages[p].blanks.every(function (x) { return st.lock[x]; })) return false;
+      st.checked[p] = true;
+      save();
+      closeTray();
+      pageDone(p);
+      return true;
+    }
+
+    /* ---------------- picking answers (choice mode) ---------------- */
     function activate(id) {
+      if (typing()) { focusInput(id); return; }
       if (!canEdit(id)) return;
       var prev = active;
       active = id;
@@ -527,21 +841,16 @@
 
     function choose(id, oi) {
       if (!canEdit(id)) return;
-      var p = data.blanks[id].page;
+      var bl = data.blanks[id];
       if (st.mode === 'instant') {
-        if (isRight(data, st, id, oi)) {
+        var txt = bl.options[oi];
+        if (bl.correct.indexOf(txt) >= 0 && !groupTaken(data, st, id, txt)) {
           st.ans[id] = oi;
           st.lock[id] = true;
           HT.audio.sfx('correct');
           save();
           paintBlank(id);
-          if (data.pages[p].blanks.every(function (x) { return st.lock[x]; })) {
-            st.checked[p] = true;
-            save();
-            closeTray();
-            pageDone(p);
-            return;
-          }
+          if (pageComplete(bl.page)) return;
           refreshChrome();
           advance(id);
         } else {
@@ -574,9 +883,22 @@
       tray.show(id);
     }
 
+    /* ---------------- checking a page ---------------- */
     function checkPage(p) {
       var s = pageStats(data, st, p);
-      if (s.filled < s.total || st.checked[p]) return;
+      if (st.checked[p] || s.filled === 0) return;
+      if (s.filled < s.total) {
+        if (!typing()) return;
+        HT.W.confirm({
+          title: t('notes.emptyTitle'), message: t('notes.emptyMsg', { n: s.total - s.filled }), confirmLabel: t('notes.emptyConfirm')
+        }).then(function (yes) { if (yes) doCheck(p); });
+        return;
+      }
+      doCheck(p);
+    }
+
+    function doCheck(p) {
+      if (st.checked[p]) return;
       closeTray();
       gradePage(data, st, p);
       save();
@@ -636,10 +958,11 @@
             el.appendChild(btnRight(t('notes.nextPage'), function () { goPage(nx !== null ? nx : p); }, 'btn-primary np-next-btn', '→'));
           }
         } else if (st.mode === 'page') {
-          status.appendChild(h('span', { class: 'muted small' }, t('notes.filled', { n: s.filled, total: s.total })));
+          status.appendChild(h('span', { class: 'muted small' }, t(typing() ? 'notes.typedStatus' : 'notes.filled', { n: s.filled, total: s.total })));
+          var ready = typing() ? s.filled > 0 : s.filled === s.total;
           var cb = HT.W.button(s.filled < s.total ? t('notes.checkNeed', { n: s.filled, total: s.total }) : t('notes.check'),
             function () { checkPage(p); }, 'btn-primary np-check-btn', '✓');
-          cb.disabled = s.filled < s.total;
+          cb.disabled = !ready;
           api.checkBtn = cb;
           el.appendChild(cb);
           if (!last) el.appendChild(btnRight(t('notes.nextPage'), function () { goPage(p + 1); }, 'btn-sm btn-ghost', '→'));
@@ -725,9 +1048,7 @@
     function redoMistakes() {
       data.blanks.forEach(function (bl) {
         if (isCorrect(st, bl.id)) return;
-        delete st.ans[bl.id];
-        delete st.lock[bl.id];
-        delete st.tries[bl.id];
+        ['ans', 'lock', 'tries', 'typed', 'matched', 'close', 'revealed'].forEach(function (k) { delete st[k][bl.id]; });
         st.orders[bl.id] = util.shuffle(range(bl.options.length));
         st.checked[bl.page] = false;
       });
@@ -749,15 +1070,12 @@
       HT.W.confirm({ title: t('notes.restartTitle'), message: t('notes.restartMsg'), confirmLabel: t('notes.restartConfirm') })
         .then(function (yes) {
           if (!yes) return;
-          st = freshState(data, st.mode);
-          save();
-          active = null;
-          render();
+          restart(st.mode, st.input);
           window.scrollTo({ top: 0 });
         });
     }
 
-    /* ---------------- answer tray (docked at the bottom) ---------------- */
+    /* ---------------- answer tray (choice mode, docked at the bottom) ---------------- */
     function snippet(id) {
       var bl = data.blanks[id];
       var blocks = data.pages[bl.page].blocks;
@@ -874,7 +1192,7 @@
     }
 
     function onKey(ev) {
-      if (active === null || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      if (typing() || active === null || ev.altKey || ev.ctrlKey || ev.metaKey) return;
       if (document.querySelector('.modal-backdrop')) return;
       var tag = (ev.target && ev.target.tagName) || '';
       if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
@@ -903,7 +1221,10 @@
     var startBlank = st.view === 'page' ? data.pages[st.page].blanks.filter(function (x) { return canEdit(x) && isOpen(x); })[0] : undefined;
     if (startBlank !== undefined && !hasAnswers(st) && window.innerWidth >= 640) {
       // First visit on a big screen: open the first blank so it's obvious what to do.
-      setTimeout(function () { if (root.isConnected && active === null) activate(startBlank); }, 450);
+      setTimeout(function () {
+        if (!root.isConnected || active !== null || hasAnswers(st)) return;
+        if (typing()) focusInput(startBlank); else activate(startBlank);
+      }, 450);
     }
 
     return {
@@ -911,6 +1232,7 @@
       destroy: function () {
         document.removeEventListener('keydown', onKey);
         clearTimeout(flashTimer);
+        cancelAnimationFrame(chromeRaf);
         destroyFigs();
         tray.el.remove();
         document.body.classList.remove('np-tray-open');
@@ -922,12 +1244,16 @@
   HT.NotesView = {
     mount: mount,
     compile: compile,
-    /** For automated tests: compiled worksheet + the saved attempt. */
+    /** For automated tests: compiled worksheet + the saved attempt, and the typed-answer matcher. */
     inspect: function (id) { return { data: compile(id), state: util.store.get(storeKey(id), null) }; },
+    matchTyped: function (id, blankId, raw) { return matchTyped(compile(id), blankId, raw); },
     /** Is there a saved attempt with at least one answer? */
     hasSession: function (id) {
       var st = util.store.get(storeKey(id), null);
-      return !!st && ((st.ans && Object.keys(st.ans).length > 0) || (st.tries && Object.keys(st.tries).length > 0));
+      if (!st) return false;
+      return (st.ans && Object.keys(st.ans).length > 0) || (st.tries && Object.keys(st.tries).length > 0) ||
+        (st.revealed && Object.keys(st.revealed).length > 0) ||
+        (st.typed && Object.keys(st.typed).some(function (k) { return String(st.typed[k] || '').trim() !== ''; }));
     },
     /** Forget the saved attempt for a lesson. */
     clear: function (id) { util.store.remove(storeKey(id)); }
